@@ -1,9 +1,0 @@
-{
-  "name": "CART3R Mobile Web Crawler",
-  "short_name": "CART3R",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#08080d",
-  "theme_color": "#09090d",
-  "description": "Mobile public-web crawler"
-}
