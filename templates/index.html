@@ -1,0 +1,162 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#09090d">
+<link rel="manifest" href="/static/manifest.json">
+<title>CART3R</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#08080d;color:#eee;font-family:Arial,sans-serif}
+header{padding:22px;border-bottom:1px solid #45101b;background:#101016}
+h1{margin:0;color:#ff2348;letter-spacing:5px;font-size:30px}
+header p{color:#888;font-size:12px;letter-spacing:2px}
+main{max-width:850px;margin:auto;padding:18px}
+.panel{background:#111118;border:1px solid #34202a;border-radius:12px;padding:17px;margin-bottom:16px}
+h2{font-size:14px;color:#ff4564;letter-spacing:2px}
+label{display:block;color:#aaa;font-size:12px;margin:12px 0 6px}
+input,textarea{width:100%;padding:12px;background:#09090e;border:1px solid #48303a;border-radius:7px;color:white;font-size:15px}
+textarea{min-height:100px;resize:vertical}
+button{padding:13px 17px;border:0;border-radius:7px;background:#d71940;color:white;font-weight:bold;margin:12px 7px 0 0}
+button.secondary{background:#34343e}
+button:disabled{opacity:.5}
+#status{color:#ff5572;font-size:13px;margin-top:12px}
+.result{padding:12px;border-bottom:1px solid #333;overflow-wrap:anywhere}
+.result a{color:#ff617c}
+small{color:#888}
+</style>
+</head>
+<body>
+<header>
+<h1>CART3R</h1>
+<p>PUBLIC WEB CRAWLER // MOBILE COMMAND CENTER</p>
+</header>
+<main>
+<section class="panel">
+<h2>NEW CRAWL</h2>
+<label>STARTING URLS (ONE PER LINE)</label>
+<textarea id="urls" placeholder="https://example.com"></textarea>
+<label>KEYWORD FILTER (OPTIONAL)</label>
+<input id="keyword" placeholder="Words to find">
+<label>MAXIMUM PAGES</label>
+<input id="pages" type="number" value="20" min="1" max="100">
+<label>REQUEST DELAY IN SECONDS</label>
+<input id="delay" type="number" value="2" min="1" max="20">
+<label><input id="same" type="checkbox" checked style="width:auto"> Stay on the same domain</label>
+<button id="start" onclick="startCrawl()">START CRAWL</button>
+<button class="secondary" onclick="stopCrawl()">STOP</button>
+<div id="status">SYSTEM READY</div>
+</section>
+<section class="panel">
+<h2>CRAWL RESULTS</h2>
+<div id="count">0 pages found</div>
+<div id="results"><small>Results will appear here.</small></div>
+<button class="secondary" onclick="downloadCSV()">EXPORT CSV</button>
+</section>
+</main>
+<script>
+let jobId=null, poller=null, latest=[];
+
+async function api(url,options={}){
+ const r=await fetch(url,{
+  ...options,
+  headers:{"Content-Type":"application/json",...(options.headers||{})}
+ });
+ const d=await r.json();
+ if(!r.ok)throw new Error(d.error||"Request failed");
+ return d;
+}
+
+async function startCrawl(){
+ const urls=document.getElementById("urls").value.trim();
+ if(!urls){alert("Enter at least one URL.");return;}
+ clearInterval(poller);
+ latest=[];
+ jobId=null;
+ document.getElementById("results").innerHTML="";
+ document.getElementById("count").textContent="0 pages found";
+ document.getElementById("status").textContent="STARTING...";
+
+ try{
+  const d=await api("/api/crawl",{
+   method:"POST",
+   body:JSON.stringify({
+    urls,
+    keyword:document.getElementById("keyword").value,
+    max_pages:document.getElementById("pages").value,
+    delay:document.getElementById("delay").value,
+    same_domain:document.getElementById("same").checked
+   })
+  });
+  jobId=d.job_id;
+  document.getElementById("status").textContent="CRAWLING // "+jobId;
+  poller=setInterval(checkStatus,1500);
+  checkStatus();
+ }catch(e){
+  document.getElementById("status").textContent="ERROR: "+e.message;
+ }
+}
+
+async function checkStatus(){
+ if(!jobId)return;
+ try{
+  const d=await api("/api/status/"+jobId);
+  latest=d.results||[];
+  document.getElementById("count").textContent=latest.length+" pages found";
+
+  document.getElementById("results").innerHTML=latest.map(x=>{
+   const url=x.url||x.link||"";
+   const title=x.title||url||"Result";
+   const snippet=x.text||x.snippet||x.content||"";
+   return '<div class="result"><strong>'+escapeHTML(title)+'</strong><br><a href="'+escapeHTML(url)+'" target="_blank" rel="noopener">'+escapeHTML(url)+'</a><p>'+escapeHTML(String(snippet).slice(0,350))+'</p></div>';
+  }).join("")||"<small>No matching pages yet.</small>";
+
+  document.getElementById("status").textContent=d.done?"CRAWL COMPLETE":"CRAWLING...";
+  if(d.done)clearInterval(poller);
+ }catch(e){
+  document.getElementById("status").textContent="STATUS ERROR: "+e.message;
+  clearInterval(poller);
+ }
+}
+
+async function stopCrawl(){
+ if(!jobId)return;
+ try{
+  await api("/api/stop/"+jobId,{method:"POST"});
+  document.getElementById("status").textContent="STOP REQUESTED";
+ }catch(e){
+  document.getElementById("status").textContent=e.message;
+ }
+}
+
+function escapeHTML(s){
+ return String(s).replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
+}
+
+function downloadCSV(){
+ if(!latest.length){alert("No results to export.");return;}
+ const keys=[...new Set(latest.flatMap(x=>Object.keys(x)))];
+ const quote=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+ const csv=[
+  keys.map(quote).join(","),
+  ...latest.map(x=>keys.map(k=>quote(x[k])).join(","))
+ ].join("\n");
+
+ const a=document.createElement("a");
+ const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+ a.href=url;
+ a.download="cart3r-results.csv";
+ a.click();
+ URL.revokeObjectURL(url);
+}
+
+if("serviceWorker" in navigator){
+ navigator.serviceWorker.register("/static/sw.js");
+}
+</script>
+</body>
+</html>
