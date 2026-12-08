@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09090d">
+<link rel="manifest" href="/static/manifest.json">
+<title>CART3R MOBILE</title>
+<style>
+:root{--bg:#08080d;--panel:#14141d;--red:#ff3047;--muted:#a7a7b5;--line:#4a1b27}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#211019 0,#08080d 48%);color:#f5f5f7;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:760px;margin:auto;padding:24px 16px 42px}
+.brand{font-size:12px;letter-spacing:4px;color:#ff7180;font-weight:800}
+h1{margin:5px 0 0;font-size:34px;letter-spacing:1px}h1 span{color:var(--red)}
+.sub{color:var(--muted);font-size:11px;letter-spacing:1.4px;margin:4px 0 22px}
+.panel{background:linear-gradient(145deg,#19141c,#101018);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 12px 40px #0008}
+label{display:block;font-size:12px;font-weight:750;color:#ff7180;margin:0 0 8px;letter-spacing:.7px}
+textarea,input{width:100%;background:#09090f;border:1px solid #34313b;border-radius:10px;color:white;padding:12px;font:14px system-ui;outline:none}
+textarea{min-height:108px;resize:vertical}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.small label{color:#c8c5ce}.small input{padding:10px}
+.check{display:flex;align-items:center;gap:9px;color:#d8d5df;font-size:13px;margin:14px 0}
+.check input{width:auto;accent-color:var(--red)}
+button{border:0;border-radius:11px;padding:13px 16px;font-weight:800;letter-spacing:.5px;cursor:pointer}
+.primary{background:linear-gradient(100deg,#a90d28,#ff3047);color:white;width:100%;margin-top:14px}
+.secondary{background:#29232d;color:#fff;border:1px solid #51404b}
+.actions{display:flex;gap:9px;margin-top:10px}.actions button{flex:1}
+.status{font-size:13px;color:#ff9aa5;margin:16px 2px}
+.results{margin-top:16px;display:grid;gap:10px}
+.result{background:#12121a;border:1px solid #30232d;border-radius:13px;padding:13px}
+.result a{color:#ff6879;font-weight:750;text-decoration:none;overflow-wrap:anywhere}
+.result p{font-size:12px;color:#c4c0ca;line-height:1.45;margin:8px 0 0}
+.note{font-size:11px;color:#888592;line-height:1.5;margin-top:17px}
+.pill{display:inline-block;border:1px solid #632534;color:#ff8995;border-radius:99px;padding:5px 9px;font-size:10px;letter-spacing:1px;margin-top:12px}
+@media(min-width:600px){main{padding-top:40px}.grid{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body><main>
+<div class="brand">CART3R SYSTEMS</div>
+<h1>WEB <span>CRAWLER</span></h1>
+<div class="sub">MOBILE RESEARCH CONSOLE · PUBLIC WEB ONLY</div>
+<section class="panel">
+<label for="urls">STARTING WEBSITES · ONE PER LINE</label>
+<textarea id="urls" placeholder="https://example.com"></textarea>
+<div class="grid">
+<div class="small"><label for="keyword">KEYWORD (OPTIONAL)</label><input id="keyword" placeholder="winter tires"></div>
+<div class="small"><label for="pages">MAX PAGES</label><input id="pages" type="number" min="1" max="100" value="20"></div>
+<div class="small"><label for="delay">DELAY · SECONDS</label><input id="delay" type="number" min="1" max="20" value="2"></div>
+</div>
+<label class="check"><input id="same" type="checkbox" checked> Stay on starting website domains</label>
+<button class="primary" id="start">▶ START CRAWL</button>
+<div class="actions"><button class="secondary" id="stop" disabled>■ STOP</button><button class="secondary" id="export">↓ EXPORT CSV</button></div>
+<div class="pill">SECURE · RESPECTFUL CRAWLING</div>
+</section>
+<div class="status" id="status">Ready. Add a public website URL to begin.</div>
+<div class="results" id="results"></div>
+<p class="note">CART3R follows links from the URLs you enter; it is not a whole-internet search engine. It checks robots.txt, waits between requests, and does not bypass logins, paywalls, CAPTCHAs, or other access controls. Use only on sites you are permitted to crawl. Results are held temporarily while this page is open.</p>
+</main>
+<script>
+let job=null, timer=null, latest=[];
+const $=id=>document.getElementById(id);
+function showResults(rows){
+ latest=rows; $('results').innerHTML='';
+ rows.forEach(r=>{
+  const card=document.createElement('article');card.className='result';
+  const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.title||r.url;
+  const u=document.createElement('div');u.style.cssText='font-size:10px;color:#8e8996;margin-top:5px;overflow-wrap:anywhere';u.textContent=r.url;
+  const p=document.createElement('p');p.textContent=r.snippet||'';
+  card.append(a,u,p);$('results').append(card);
+ });
+}
+async function poll(){
+ if(!job)return;
+ try{
+  const r=await fetch('/api/status/'+job);const d=await r.json();
+  $('status').textContent=d.status;showResults(d.results||[]);
+  if(d.done){clearInterval(timer);timer=null;job=null;$('start').disabled=false;$('stop').disabled=true;}
+ }catch(e){$('status').textContent='Connection interrupted.';clearInterval(timer);}
+}
+$('start').onclick=async()=>{
+ $('start').disabled=true;$('stop').disabled=false;$('status').textContent='Starting crawler…';$('results').innerHTML='';
+ try{
+  const r=await fetch('/api/crawl',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+   urls:$('urls').value,keyword:$('keyword').value,max_pages:$('pages').value,delay:$('delay').value,same_domain:$('same').checked
+  })});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not start');
+  job=d.job_id;timer=setInterval(poll,1200);poll();
+ }catch(e){$('status').textContent=e.message;$('start').disabled=false;$('stop').disabled=true;}
+};
+$('stop').onclick=async()=>{if(job)await fetch('/api/stop/'+job,{method:'POST'});$('status').textContent='Stop requested…';};
+$('export').onclick=()=>{
+ if(!latest.length){$('status').textContent='No results to export yet.';return;}
+ const q=v=>'"'+String(v??'').replaceAll('"','""')+'"';
+ const csv=['title,url,snippet',...latest.map(r=>[r.title,r.url,r.snippet].map(q).join(','))].join('\n');
+ const blob=new Blob([csv],{type:'text/csv'}),a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);a.download='cart3r-results.csv';a.click();URL.revokeObjectURL(a.href);
+};
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('/static/sw.js').catch(()=>{}));
+</script></body></html>
